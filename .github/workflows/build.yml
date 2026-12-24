@@ -23,15 +23,15 @@ jobs:
       - name: Extrair ZIP e compilar ELF
         run: |
           export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2SDK/bin:$PATH"
-          ZIP=Jogo_PS2_corrigido.zip
+          ZIP=Hollow_Knight_PS2_GitHub_Starter.zip
           test -f "$ZIP" || { echo "Envie o arquivo $ZIP para a raiz do repositorio"; exit 1; }
           unzip -o "$ZIP" -d projeto
           cd "$(dirname "$(find projeto -name Makefile | head -n 1)")"
           make
-          cp JOGO.ELF "$GITHUB_WORKSPACE/"
+          cp HOLLOWKNIGHT.ELF "$GITHUB_WORKSPACE/"
 
       - name: Publicar ELF
         uses: actions/upload-artifact@v4
         with:
           name: Jogo-PS2-ELF
-          path: JOGO.ELF
+          path: HOLLOWKNIGHT.ELF
