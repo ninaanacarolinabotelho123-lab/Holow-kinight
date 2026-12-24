@@ -1,0 +1,37 @@
+name: PS2 - Build ELF
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PS2DEV: /opt/ps2dev
+      PS2SDK: /opt/ps2dev/ps2sdk
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar PS2DEV
+        run: |
+          sudo mkdir -p "$PS2DEV"
+          curl -fL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz -o /tmp/ps2dev.tar.gz
+          sudo tar -xzf /tmp/ps2dev.tar.gz --strip-components=1 -C "$PS2DEV"
+
+      - name: Extrair ZIP e compilar ELF
+        run: |
+          export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2SDK/bin:$PATH"
+          ZIP=Jogo_PS2_corrigido.zip
+          test -f "$ZIP" || { echo "Envie o arquivo $ZIP para a raiz do repositorio"; exit 1; }
+          unzip -o "$ZIP" -d projeto
+          cd "$(dirname "$(find projeto -name Makefile | head -n 1)")"
+          make
+          cp JOGO.ELF "$GITHUB_WORKSPACE/"
+
+      - name: Publicar ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jogo-PS2-ELF
+          path: JOGO.ELF
