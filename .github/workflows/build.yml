@@ -10,59 +10,54 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extrair os zips
+      - name: Extrair o zip e corrigir a compilacao
         run: |
-          cat > /tmp/extrair.py <<'PY'
-          import glob, os, sys, zipfile
+          cat > /tmp/prep.py <<'PY'
+          import glob, sys, zipfile
 
-          zips = sorted(glob.glob('**/*.zip', recursive=True))
+          zips = [z for z in sorted(glob.glob('**/*.zip', recursive=True))
+                  if 'src/main.cpp' in zipfile.ZipFile(z).namelist()]
           if not zips:
-              sys.exit('::error::Nenhum .zip encontrado no repositorio')
+              sys.exit('::error::Nao achei o zip com src/main.cpp')
+          print('Usando', zips[-1])
+          zipfile.ZipFile(zips[-1]).extractall('build')
 
-          def tem_main(z):
-              return any(os.path.basename(n) == 'main.c' for n in zipfile.ZipFile(z).namelist())
+          def trocar(arq, pares):
+              s = open(arq, encoding='utf-8').read()
+              for velho, novo in pares:
+                  if velho not in s:
+                      print('::warning::Trecho nao encontrado em', arq, ':', velho)
+                  s = s.replace(velho, novo)
+              open(arq, 'w', encoding='utf-8').write(s)
 
-          # Projeto base (com main.c) primeiro; os outros zips sobrescrevem por cima
-          zips.sort(key=lambda z: (not tem_main(z), z))
-
-          for z in zips:
-              print('Extraindo', z)
-              with zipfile.ZipFile(z) as f:
-                  nomes = [n for n in f.namelist() if not n.endswith('/') and not n.startswith('__MACOSX')]
-                  mks = sorted((n for n in nomes if os.path.basename(n) == 'Makefile'), key=lambda n: n.count('/'))
-                  raiz = os.path.dirname(mks[0]) if mks else os.path.commonpath([os.path.dirname(n) for n in nomes])
-                  for n in nomes:
-                      rel = os.path.relpath(n, raiz or '.')
-                      if rel.startswith('..') or os.path.isabs(rel):
-                          continue
-                      destino = os.path.join('build', rel)
-                      os.makedirs(os.path.dirname(destino), exist_ok=True)
-                      with open(destino, 'wb') as out:
-                          out.write(f.read(n))
+          trocar('build/Makefile', [
+              ('-lgsKit -ldmaKit', '-lgskit -ldmakit'),
+              ('all: $(EE_BIN)', 'EE_INCS += -I$(PS2DEV)/gsKit/include\nEE_LDFLAGS += -L$(PS2DEV)/gsKit/lib\nall: $(EE_BIN)'),
+          ])
+          trocar('build/src/main.cpp', [
+              # declaracoes que faltavam
+              ('#include <kernel.h>', '#include <kernel.h>\n#include <sifrpc.h>\n#include <loadfile.h>'),
+              ('static GSGLOBAL *gs;', 'static GSGLOBAL *gs;\nstatic int clampi(int v,int a,int b){return v<a?a:(v>b?b:v);}'),
+              # modulos corretos do controle
+              ('sceSifLoadModule("rom0:XSIO2MAN"', 'SifLoadModule("rom0:SIO2MAN"'),
+              ('sceSifLoadModule("rom0:XPADMAN"', 'SifLoadModule("rom0:PADMAN"'),
+              # padRead retorna 0 quando FALHA
+              ('padRead(0,0,&buttons)==0){', 'padRead(0,0,&buttons)!=0){\n    static int analog=0; if(!analog) analog=padSetMainMode(0,0,PAD_MMODE_DUALSHOCK,PAD_MMODE_LOCK);\n    if((buttons.mode>>4)!=7) buttons.ljoy_h=128;'),
+              ('GS_PSM_32', 'GS_PSM_CT32'),
+              ('GSZBUF_ON', 'GS_SETTING_OFF'),
+              # DMA tem que iniciar antes da tela
+              ('gsKit_init_screen(gs);dmaKit_init', 'dmaKit_init'),
+              ('D_CTRL_STD_UNSPEC', 'D_CTRL_STD_OFF'),
+              ('D_CTRL_MFIFO_OFF);', '1<<DMA_CHANNEL_GIF);dmaKit_chan_init(DMA_CHANNEL_GIF);gsKit_init_screen(gs);'),
+              ('gsKit_sync_flip(gs);gsKit_queue_exec(gs);', 'gsKit_queue_exec(gs);gsKit_sync_flip(gs);'),
+          ])
           PY
-          python3 /tmp/extrair.py
-
-      - name: Conferir arquivos
-        run: |
-          cd build
-          ls -R
-          test -f Makefile || { echo "::error::Makefile nao encontrado"; exit 1; }
-          faltando=""
-          for obj in $(sed -n 's/^EE_OBJS *= *//p' Makefile); do
-            src="${obj%.o}.c"
-            [ -f "$src" ] || faltando="$faltando $src"
-          done
-          if [ -n "$faltando" ]; then
-            echo "::error::Faltam arquivos:$faltando (envie tambem o zip do projeto base)"
-            exit 1
-          fi
-          # Caminhos do gsKit
-          sed -i '1i EE_INCS += -I$(PS2DEV)/gsKit/include\nEE_LDFLAGS += -L$(PS2DEV)/gsKit/lib' Makefile
+          python3 /tmp/prep.py
 
       - name: Compilar
         run: |
           docker run --rm -v "$PWD/build:/src" -w /src ps2dev/ps2dev:latest \
-            sh -c "apk add --no-cache make gmp mpc1 mpfr4 && make clean all"
+            sh -c "apk add --no-cache make gmp mpc1 mpfr4 && make all"
 
       - uses: actions/upload-artifact@v4
         with:
