@@ -1,66 +1,14 @@
-name: Compilar ELF PS2
-
-on:
-  push:
-  workflow_dispatch:
-
+name: build
+on: [push, workflow_dispatch]
 jobs:
-  build:
+  elf:
     runs-on: ubuntu-latest
+    container: ps2dev/ps2dev:latest
     steps:
+      - run: apk add --no-cache build-base git
       - uses: actions/checkout@v4
-
-      - name: Extrair o zip e corrigir a compilacao
-        run: |
-          cat > /tmp/prep.py <<'PY'
-          import glob, sys, zipfile
-
-          zips = [z for z in sorted(glob.glob('**/*.zip', recursive=True))
-                  if 'src/main.cpp' in zipfile.ZipFile(z).namelist()]
-          if not zips:
-              sys.exit('::error::Nao achei o zip com src/main.cpp')
-          print('Usando', zips[-1])
-          zipfile.ZipFile(zips[-1]).extractall('build')
-
-          def trocar(arq, pares):
-              s = open(arq, encoding='utf-8').read()
-              for velho, novo in pares:
-                  if velho not in s:
-                      print('::warning::Trecho nao encontrado em', arq, ':', velho)
-                  s = s.replace(velho, novo)
-              open(arq, 'w', encoding='utf-8').write(s)
-
-          trocar('build/Makefile', [
-              ('-lgsKit -ldmaKit', '-lgskit -ldmakit'),
-              ('all: $(EE_BIN)', 'EE_INCS += -I$(PS2DEV)/gsKit/include\nEE_LDFLAGS += -L$(PS2DEV)/gsKit/lib\nall: $(EE_BIN)'),
-          ])
-          trocar('build/src/main.cpp', [
-              # declaracoes que faltavam
-              ('#include <kernel.h>', '#include <kernel.h>\n#include <sifrpc.h>\n#include <loadfile.h>'),
-              ('static GSGLOBAL *gs;', 'static GSGLOBAL *gs;\nstatic int clampi(int v,int a,int b){return v<a?a:(v>b?b:v);}'),
-              # modulos corretos do controle
-              ('sceSifLoadModule("rom0:XSIO2MAN"', 'SifLoadModule("rom0:SIO2MAN"'),
-              ('sceSifLoadModule("rom0:XPADMAN"', 'SifLoadModule("rom0:PADMAN"'),
-              # padRead retorna 0 quando FALHA
-              ('padRead(0,0,&buttons)==0){', 'padRead(0,0,&buttons)!=0){\n    static int analog=0; if(!analog) analog=padSetMainMode(0,0,PAD_MMODE_DUALSHOCK,PAD_MMODE_LOCK);\n    if((buttons.mode>>4)!=7) buttons.ljoy_h=128;'),
-              ('GS_PSM_32', 'GS_PSM_CT32'),
-              ('GSZBUF_ON', 'GS_SETTING_OFF'),
-              # DMA tem que iniciar antes da tela
-              ('gsKit_init_screen(gs);dmaKit_init', 'dmaKit_init'),
-              ('D_CTRL_STD_UNSPEC', 'D_CTRL_STD_OFF'),
-              ('D_CTRL_MFIFO_OFF);', '1<<DMA_CHANNEL_GIF);dmaKit_chan_init(DMA_CHANNEL_GIF);gsKit_init_screen(gs);'),
-              ('gsKit_sync_flip(gs);gsKit_queue_exec(gs);', 'gsKit_queue_exec(gs);gsKit_sync_flip(gs);'),
-          ])
-          PY
-          python3 /tmp/prep.py
-
-      - name: Compilar
-        run: |
-          docker run --rm -v "$PWD/build:/src" -w /src ps2dev/ps2dev:latest \
-            sh -c "apk add --no-cache make gmp mpc1 mpfr4 && make all"
-
+      - run: make
       - uses: actions/upload-artifact@v4
         with:
-          name: HollowKnightPS2-ELF
-          path: build/*.elf
-          if-no-files-found: error
+          name: cavaleiro-elf
+          path: cavaleiro.elf
