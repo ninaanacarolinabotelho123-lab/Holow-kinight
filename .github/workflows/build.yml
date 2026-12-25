@@ -5,9 +5,20 @@ jobs:
     runs-on: ubuntu-latest
     container: ps2dev/ps2dev:latest
     steps:
-      - run: apk add --no-cache build-base git
+      - run: apk add --no-cache build-base git unzip
       - uses: actions/checkout@v4
-      - run: make
+      - name: compilar
+        run: |
+          # aceita o zip enviado direto ou os arquivos ja extraidos
+          base=.
+          for z in *.zip; do
+            if [ -f "$z" ]; then mkdir -p jogo && unzip -o -q "$z" -d jogo && base=jogo; fi
+          done
+          mk=$(find "$base" -name Makefile | head -n 1)
+          if [ -z "$mk" ]; then echo "Makefile nao encontrado. Arquivos no repositorio:"; find . -not -path './.git*'; exit 1; fi
+          make -C "$(dirname "$mk")"
+          cp "$(dirname "$mk")/cavaleiro.elf" "$GITHUB_WORKSPACE/saida.elf"
+          mv "$GITHUB_WORKSPACE/saida.elf" "$GITHUB_WORKSPACE/cavaleiro.elf"
       - uses: actions/upload-artifact@v4
         with:
           name: cavaleiro-elf
